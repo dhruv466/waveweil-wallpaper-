@@ -1,0 +1,1547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Wave-Reveal Live Wallpaper</title>
+  <style>
+    /* =========================================================================
+       RESET & FULL-SCREEN CANVAS
+       ========================================================================= */
+    *, *::before, *::after {
+      box-sizing: border-box;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #070709;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      color: #f4f4f6;
+      touch-action: none;
+    }
+
+    #glCanvas {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      z-index: 1;
+      cursor: default;
+    }
+
+    /* =========================================================================
+       GLASSMORPHISM UTILITY
+       ========================================================================= */
+    .glass {
+      background: rgba(14, 14, 18, 0.72);
+      backdrop-filter: blur(24px) saturate(150%);
+      -webkit-backdrop-filter: blur(24px) saturate(150%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    }
+
+    /* =========================================================================
+       FIRST-LAUNCH SETUP OVERLAY (ZERO FAKE PLACEHOLDERS)
+       ========================================================================= */
+    #setupOverlay {
+      position: fixed;
+      inset: 0;
+      z-index: 50;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: radial-gradient(circle at 50% 25%, rgba(28, 28, 38, 0.85), rgba(7, 7, 9, 0.96));
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.35s ease;
+    }
+
+    #setupOverlay.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .setup-shell {
+      width: 100%;
+      max-width: 720px;
+      border-radius: 24px;
+      padding: 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .setup-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .setup-header h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: #ffffff;
+    }
+
+    .setup-header p {
+      margin: 6px 0 0;
+      font-size: 13px;
+      line-height: 1.5;
+      color: rgba(255, 255, 255, 0.62);
+    }
+
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+    }
+
+    @media (max-width: 600px) {
+      .cards-grid {
+        grid-template-columns: 1fr;
+      }
+      .setup-shell {
+        padding: 20px;
+      }
+    }
+
+    .drop-card {
+      position: relative;
+      height: 240px;
+      border-radius: 18px;
+      border: 1.5px dashed rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.03);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 18px;
+      cursor: pointer;
+      transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+    }
+
+    .drop-card:hover,
+    .drop-card.dragover {
+      border-color: rgba(255, 255, 255, 0.65);
+      background: rgba(255, 255, 255, 0.07);
+      transform: translateY(-2px);
+    }
+
+    .drop-card.has-image {
+      border-style: solid;
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    .drop-card img.thumb {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: none;
+    }
+
+    .drop-card.has-image img.thumb {
+      display: block;
+    }
+
+    .drop-card .card-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.76) 0%, rgba(0, 0, 0, 0.15) 55%, rgba(0, 0, 0, 0.25) 100%);
+      opacity: 0;
+      transition: opacity 0.2s ease;
+      pointer-events: none;
+    }
+
+    .drop-card.has-image .card-scrim {
+      opacity: 1;
+    }
+
+    .drop-card .card-content {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      transition: transform 0.2s ease;
+    }
+
+    .drop-card.has-image .card-content {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: 14px;
+      align-items: flex-start;
+      text-align: left;
+      gap: 2px;
+    }
+
+    .drop-card.has-image .upload-icon {
+      display: none;
+    }
+
+    .upload-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(255, 255, 255, 0.85);
+      margin-bottom: 4px;
+    }
+
+    .card-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    .card-sub {
+      font-size: 11.5px;
+      color: rgba(255, 255, 255, 0.65);
+    }
+
+    .setup-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .storage-note {
+      font-size: 11.5px;
+      color: rgba(255, 255, 255, 0.5);
+    }
+
+    .primary-btn {
+      border: none;
+      border-radius: 12px;
+      padding: 10px 20px;
+      background: #ffffff;
+      color: #09090b;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.2s ease, transform 0.15s ease;
+    }
+
+    .primary-btn:hover:not(:disabled) {
+      opacity: 0.92;
+      transform: translateY(-1px);
+    }
+
+    .primary-btn:disabled {
+      opacity: 0.3;
+      cursor: not-allowed;
+    }
+
+    /* =========================================================================
+       TOAST NOTIFICATION
+       ========================================================================= */
+    #toast {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(-10px);
+      z-index: 60;
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.92);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      white-space: nowrap;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* =========================================================================
+       MINIMAL AUTO-HIDING CONTROLS (BOTTOM-RIGHT)
+       ========================================================================= */
+    #restoreZone {
+      position: fixed;
+      right: 0;
+      bottom: 0;
+      width: 68px;
+      height: 68px;
+      z-index: 35;
+      border: none;
+      background: transparent;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+
+    #restoreZone.active {
+      display: flex;
+    }
+
+    #restoreZone:hover {
+      opacity: 1;
+    }
+
+    #restoreZone .restore-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: rgba(255, 255, 255, 0.9);
+    }
+
+    #uiContainer {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 10px;
+      transition: opacity 0.4s ease, transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    #uiContainer.ui-hidden {
+      opacity: 0 !important;
+      pointer-events: none;
+      transform: translateY(14px);
+    }
+
+    #settingsPanel {
+      width: 300px;
+      max-width: calc(100vw - 32px);
+      max-height: calc(100vh - 90px);
+      overflow-y: auto;
+      border-radius: 18px;
+      padding: 15px;
+      transform-origin: bottom right;
+      opacity: 0;
+      transform: scale(0.95) translateY(8px);
+      pointer-events: none;
+      display: none;
+      transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    #settingsPanel.visible {
+      display: block;
+    }
+
+    #settingsPanel.open {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+      pointer-events: auto;
+    }
+
+    .panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 10px;
+      margin-bottom: 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .panel-title {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.88);
+    }
+
+    .icon-btn {
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.78);
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.18s ease, color 0.18s ease, transform 0.15s ease;
+    }
+
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+    }
+
+    .icon-btn:active {
+      transform: scale(0.92);
+    }
+
+    .section-label {
+      display: block;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.52);
+      margin-bottom: 7px;
+    }
+
+    .seg-group {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 4px;
+      padding: 4px;
+      border-radius: 11px;
+      background: rgba(0, 0, 0, 0.34);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      margin-bottom: 12px;
+    }
+
+    .seg-btn {
+      border: none;
+      border-radius: 8px;
+      padding: 7px 6px;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.65);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .seg-btn:hover {
+      color: #ffffff;
+    }
+
+    .seg-btn.active {
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+    }
+
+    .slider-row {
+      margin-bottom: 11px;
+    }
+
+    .slider-row.hidden {
+      display: none;
+    }
+
+    .slider-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 5px;
+    }
+
+    .slider-header label {
+      font-size: 10.5px;
+      font-weight: 500;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.62);
+    }
+
+    .slider-val {
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      color: rgba(255, 255, 255, 0.88);
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      outline: none;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+      transition: transform 0.15s ease;
+    }
+
+    input[type="range"]::-webkit-slider-thumb:hover {
+      transform: scale(1.15);
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border: none;
+      border-radius: 50%;
+      background: #ffffff;
+    }
+
+    .btn-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 7px;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .action-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.18s ease, border-color 0.18s ease;
+    }
+
+    .action-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    .action-btn.full {
+      grid-column: 1 / -1;
+    }
+
+    #actionPill {
+      border-radius: 999px;
+      padding: 4px;
+      display: flex;
+      align-items: center;
+      gap: 2px;
+    }
+
+    .shortcuts-hint {
+      margin-top: 10px;
+      font-size: 10.5px;
+      color: rgba(255, 255, 255, 0.44);
+      text-align: center;
+    }
+
+    #webglError {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      text-align: center;
+    }
+
+    #webglError .err-card {
+      max-width: 400px;
+      padding: 24px;
+      border-radius: 18px;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Native WebGL1 Full-Screen Wallpaper Canvas -->
+  <canvas id="glCanvas"></canvas>
+
+  <!-- WebGL Error Fallback -->
+  <div id="webglError">
+    <div class="glass err-card">
+      <strong>WebGL Unavailable</strong>
+      <p style="margin-top:8px;opacity:0.78;">Please enable hardware acceleration in your browser to run this live wallpaper.</p>
+    </div>
+  </div>
+
+  <!-- First-Launch / Change Photos Setup Overlay -->
+  <div id="setupOverlay">
+    <div class="glass setup-shell">
+      <div class="setup-header">
+        <div>
+          <h1>Choose Your Two Wallpaper Photos</h1>
+          <p>Drop or select your exact original photos. Wave over the top photo to smoothly reveal the photo underneath.</p>
+        </div>
+        <button id="closeSetupBtn" class="icon-btn" style="display:none;" title="Back to Wallpaper">
+          <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="cards-grid">
+        <!-- Card 1: Top Photo -->
+        <div id="cardTop" class="drop-card" role="button" tabindex="0">
+          <img id="thumbTop" class="thumb" alt="Top Photo Preview" />
+          <div class="card-scrim"></div>
+          <div class="card-content">
+            <div class="upload-icon">
+              <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+              </svg>
+            </div>
+            <div class="card-title">Top Photo (Default View)</div>
+            <div class="card-sub">Drop image or click to browse</div>
+          </div>
+          <input id="inputTop" type="file" accept="image/*" style="display:none;" />
+        </div>
+
+        <!-- Card 2: Reveal Photo -->
+        <div id="cardReveal" class="drop-card" role="button" tabindex="0">
+          <img id="thumbReveal" class="thumb" alt="Reveal Photo Preview" />
+          <div class="card-scrim"></div>
+          <div class="card-content">
+            <div class="upload-icon">
+              <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+              </svg>
+            </div>
+            <div class="card-title">Reveal Photo (Wave to Uncover)</div>
+            <div class="card-sub">Drop image or click to browse</div>
+          </div>
+          <input id="inputReveal" type="file" accept="image/*" style="display:none;" />
+        </div>
+      </div>
+
+      <div class="setup-footer">
+        <span class="storage-note">Saved permanently on this device via IndexedDB.</span>
+        <button id="launchBtn" class="primary-btn" disabled>Launch Wallpaper</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="glass"></div>
+
+  <!-- Bottom-Right Hot-Zone to Restore Hidden UI -->
+  <button id="restoreZone" aria-label="Show Controls" title="Show Controls (H)">
+    <span class="glass restore-icon">
+      <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        <path stroke-linecap="round" stroke-linejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+      </svg>
+    </span>
+  </button>
+
+  <!-- Minimal Floating Control Suite -->
+  <div id="uiContainer">
+    <div id="settingsPanel" class="glass">
+      <div class="panel-header">
+        <span class="panel-title">Wallpaper Controls</span>
+        <button id="closePanelBtn" class="icon-btn" title="Close">
+          <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Smart Widescreen Framing -->
+      <span class="section-label">Framing</span>
+      <div class="seg-group">
+        <button class="seg-btn active" data-framing="0">Cinema Fit</button>
+        <button class="seg-btn" data-framing="1">Full Cover</button>
+      </div>
+
+      <!-- Vertical Focus (only shown in Full Cover mode) -->
+      <div id="focusRow" class="slider-row hidden">
+        <div class="slider-header">
+          <label for="focusSlider">Vertical Focus</label>
+          <span id="focusVal" class="slider-val">22%</span>
+        </div>
+        <input id="focusSlider" type="range" min="0" max="1" step="0.01" value="0.22" />
+      </div>
+
+      <!-- Wave Physics Sliders -->
+      <div class="slider-row">
+        <div class="slider-header">
+          <label for="waveSizeSlider">Wave Size</label>
+          <span id="waveSizeVal" class="slider-val">1.00x</span>
+        </div>
+        <input id="waveSizeSlider" type="range" min="0.45" max="2.0" step="0.05" value="1.0" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-header">
+          <label for="healSpeedSlider">Heal Speed</label>
+          <span id="healSpeedVal" class="slider-val">Normal</span>
+        </div>
+        <input id="healSpeedSlider" type="range" min="0.0" max="1.0" step="0.02" value="0.35" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-header">
+          <label for="refractSlider">Refraction</label>
+          <span id="refractVal" class="slider-val">1.00x</span>
+        </div>
+        <input id="refractSlider" type="range" min="0.0" max="2.0" step="0.05" value="1.0" />
+      </div>
+
+      <!-- Photo & Display Actions -->
+      <div class="btn-row">
+        <button id="changePhotosBtn" class="action-btn">Change Photos</button>
+        <button id="swapBtn" class="action-btn">Swap Top/Bottom</button>
+        <button id="panelFsBtn" class="action-btn full">Toggle Fullscreen</button>
+      </div>
+
+      <div class="shortcuts-hint">Shortcuts: H hide UI · F fullscreen · S swap</div>
+    </div>
+
+    <!-- Subtle Settings Pill -->
+    <div id="actionPill" class="glass">
+      <button id="togglePanelBtn" class="icon-btn" title="Settings">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4" />
+        </svg>
+      </button>
+      <button id="hideUiBtn" class="icon-btn" title="Hide UI (H)">
+        <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       NATIVE WEBGL1 + INDEXEDDB + LIQUID WAVE-REVEAL ENGINE
+       ========================================================================= -->
+  <script>
+    (function () {
+      'use strict';
+
+      // =======================================================================
+      // 1. STATE & CONSTANTS
+      // =======================================================================
+      const MAX_RIPPLES = 6;
+      const MASK_W = 256;
+      const MASK_H = 144;
+      const DB_NAME = 'WaveRevealWallpaperDB';
+      const STORE_NAME = 'photos';
+
+      const state = {
+        framing: 0,         // 0: Cinema Fit, 1: Full Cover
+        verticalFocus: 0.22,
+        waveSize: 1.0,
+        healSpeed: 0.35,
+        refraction: 1.0,
+        swapped: false,
+        panelOpen: false,
+        uiHidden: false,
+        hasTop: false,
+        hasReveal: false,
+        launched: false
+      };
+
+      const imgAspects = {
+        top: 1.0,
+        reveal: 1.0
+      };
+
+      const thumbUrls = {
+        top: null,
+        reveal: null
+      };
+
+      // =======================================================================
+      // 2. INDEXEDDB PERMANENT LOCAL STORAGE
+      // =======================================================================
+      function openDB() {
+        return new Promise((resolve, reject) => {
+          const req = indexedDB.open(DB_NAME, 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) {
+              db.createObjectStore(STORE_NAME);
+            }
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async function savePhotoBlob(key, blob) {
+        try {
+          const db = await openDB();
+          await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readwrite');
+            tx.objectStore(STORE_NAME).put(blob, key);
+            tx.oncomplete = resolve;
+            tx.onerror = () => reject(tx.error);
+          });
+        } catch (err) {
+          console.warn('IndexedDB save failed:', err);
+        }
+      }
+
+      async function loadPhotoBlob(key) {
+        try {
+          const db = await openDB();
+          return await new Promise((resolve, reject) => {
+            const tx = db.transaction(STORE_NAME, 'readonly');
+            const req = tx.objectStore(STORE_NAME).get(key);
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+          });
+        } catch (err) {
+          console.warn('IndexedDB load failed:', err);
+          return null;
+        }
+      }
+
+      // =======================================================================
+      // 3. WEBGL1 SHADERS (STRICT GLSL ES 1.00 — EXACT ORIGINAL FIDELITY)
+      // =======================================================================
+      const VERT_SRC = `
+        attribute vec2 a_pos;
+        void main() {
+          gl_Position = vec4(a_pos, 0.0, 1.0);
+        }
+      `;
+
+      const FRAG_SRC = `
+        precision highp float;
+
+        uniform vec2 u_res;
+        uniform float u_time;
+        uniform sampler2D u_texTop;
+        uniform sampler2D u_texReveal;
+        uniform sampler2D u_maskTex;
+        uniform float u_aspectTop;
+        uniform float u_aspectReveal;
+        uniform int u_framing;       // 0: Cinema Fit, 1: Full Cover
+        uniform float u_focusY;      // 0..1 vertical anchor for Full Cover
+        uniform float u_refract;     // Liquid refraction strength
+        uniform vec4 u_ripples[6];   // xy: aspect-corrected origin, z: radius, w: strength
+
+        // Organic noise for feathered liquid wave edge
+        float hash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+
+        float noise2D(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
+            mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }
+
+        // Exact-fidelity sampler with Cinema Fit or Full Cover framing
+        vec3 samplePhoto(sampler2D tex, vec2 uv, float imgAspect, float screenAspect, vec2 disp) {
+          vec2 dUv = uv + disp;
+
+          // Mode 1: Full Cover (fills 100% of screen with aspect-preserving cover + Vertical Focus)
+          if (u_framing == 1) {
+            vec2 covUv = dUv;
+            if (screenAspect > imgAspect) {
+              float scaleY = imgAspect / screenAspect;
+              covUv.y = (covUv.y - u_focusY) * scaleY + u_focusY;
+            } else {
+              float scaleX = screenAspect / imgAspect;
+              covUv.x = (covUv.x - 0.5) * scaleX + 0.5;
+            }
+            return texture2D(tex, clamp(covUv, 0.001, 0.999)).rgb;
+          }
+
+          // Mode 0: Cinema Fit
+          // 1) Centered razor-sharp photo at exact native aspect ratio
+          if (screenAspect > imgAspect) {
+            float relW = imgAspect / screenAspect;
+            float xLocal = (dUv.x - 0.5) / relW + 0.5;
+            vec2 fgUv = vec2(xLocal, dUv.y);
+
+            // Soft edge feather into the blurred ambient sides
+            float edgeDist = min(xLocal, 1.0 - xLocal);
+            float fgMask = smoothstep(0.0, 0.035, edgeDist);
+
+            // Only compute blurred ambient backdrop where visible (or near the seam)
+            if (fgMask > 0.999) {
+              return texture2D(tex, clamp(fgUv, 0.001, 0.999)).rgb;
+            }
+
+            // Deeply blurred, softly darkened ambient backdrop of the exact same photo
+            vec2 bgUv = dUv;
+            float scaleY = imgAspect / screenAspect;
+            bgUv.y = (bgUv.y - 0.5) * scaleY + 0.5;
+
+            vec3 blurCol = vec3(0.0);
+            float r1 = 0.022;
+            float r2 = 0.044;
+            blurCol += texture2D(tex, clamp(bgUv, 0.005, 0.995)).rgb * 0.16;
+            blurCol += texture2D(tex, clamp(bgUv + vec2( r1,  0.0), 0.005, 0.995)).rgb * 0.11;
+            blurCol += texture2D(tex, clamp(bgUv + vec2(-r1,  0.0), 0.005, 0.995)).rgb * 0.11;
+            blurCol += texture2D(tex, clamp(bgUv + vec2( 0.0,  r1), 0.005, 0.995)).rgb * 0.11;
+            blurCol += texture2D(tex, clamp(bgUv + vec2( 0.0, -r1), 0.005, 0.995)).rgb * 0.11;
+            blurCol += texture2D(tex, clamp(bgUv + vec2( r2,  r2), 0.005, 0.995)).rgb * 0.10;
+            blurCol += texture2D(tex, clamp(bgUv + vec2(-r2,  r2), 0.005, 0.995)).rgb * 0.10;
+            blurCol += texture2D(tex, clamp(bgUv + vec2( r2, -r2), 0.005, 0.995)).rgb * 0.10;
+            blurCol += texture2D(tex, clamp(bgUv + vec2(-r2, -r2), 0.005, 0.995)).rgb * 0.10;
+            blurCol *= 0.48;
+
+            vec3 sharpCol = texture2D(tex, clamp(fgUv, 0.001, 0.999)).rgb;
+            return mix(blurCol, sharpCol, fgMask);
+          } else {
+            // Portrait or square screen: fit vertically and fill top/bottom if needed
+            float relH = screenAspect / imgAspect;
+            float yLocal = (dUv.y - 0.5) / relH + 0.5;
+            vec2 fgUv = vec2(dUv.x, yLocal);
+            float edgeDist = min(yLocal, 1.0 - yLocal);
+            float fgMask = smoothstep(0.0, 0.035, edgeDist);
+            if (fgMask > 0.999) {
+              return texture2D(tex, clamp(fgUv, 0.001, 0.999)).rgb;
+            }
+            vec2 bgUv = dUv;
+            bgUv.x = (bgUv.x - 0.5) * (screenAspect / imgAspect) + 0.5;
+            vec3 blurCol = texture2D(tex, clamp(bgUv, 0.005, 0.995)).rgb * 0.45;
+            vec3 sharpCol = texture2D(tex, clamp(fgUv, 0.001, 0.999)).rgb;
+            return mix(blurCol, sharpCol, fgMask);
+          }
+        }
+
+        void main() {
+          vec2 uv = vec2(gl_FragCoord.x / u_res.x, 1.0 - gl_FragCoord.y / u_res.y);
+          float screenAspect = u_res.x / u_res.y;
+          vec2 p = (vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y) - 0.5 * u_res) / u_res.y;
+
+          // 1) Sample fluid trail mask and compute 2D surface gradient (normal)
+          float mC = texture2D(u_maskTex, uv).r;
+          vec2 texel = vec2(1.0 / 256.0, 1.0 / 144.0) * 1.6;
+          float mL = texture2D(u_maskTex, clamp(uv - vec2(texel.x, 0.0), 0.0, 1.0)).r;
+          float mR = texture2D(u_maskTex, clamp(uv + vec2(texel.x, 0.0), 0.0, 1.0)).r;
+          float mU = texture2D(u_maskTex, clamp(uv - vec2(0.0, texel.y), 0.0, 1.0)).r;
+          float mD = texture2D(u_maskTex, clamp(uv + vec2(0.0, texel.y), 0.0, 1.0)).r;
+          vec2 grad = vec2(mL - mR, mU - mD);
+
+          // 2) Add up to 6 simultaneous expanding circular click/tap shockwaves
+          float rippleMask = 0.0;
+          vec2 rippleGrad = vec2(0.0);
+
+          for (int i = 0; i < 6; i++) {
+            vec4 rp = u_ripples[i];
+            if (rp.w > 0.002) {
+              vec2 dVec = p - rp.xy;
+              float dist = length(dVec);
+              float ring = dist - rp.z;
+              float band = exp(-ring * ring * 55.0) * rp.w;
+              rippleMask = max(rippleMask, band * 1.15);
+              rippleGrad += normalize(dVec + vec2(0.0001)) * (-ring * 14.0) * band * 0.45;
+            }
+          }
+
+          // 3) Organic liquid feathering along the wave edge
+          float n = noise2D(uv * vec2(8.0, 5.0) + vec2(u_time * 0.25, -u_time * 0.18));
+          float baseMask = max(mC, rippleMask);
+          float organicMask = clamp(baseMask + (n - 0.5) * 0.12 * smoothstep(0.02, 0.3, baseMask), 0.0, 1.0);
+          float revealFactor = smoothstep(0.16, 0.58, organicMask);
+
+          // 4) Isolate refraction & glossy highlight strictly to the moving wave crest/boundary
+          float boundary = smoothstep(0.05, 0.36, organicMask) * (1.0 - smoothstep(0.36, 0.72, organicMask));
+          vec2 totalGrad = (grad + rippleGrad) * u_refract;
+          vec2 liquidDisp = totalGrad * 0.032 * (0.25 + boundary * 1.4);
+          vec2 chromaShift = totalGrad * 0.0075 * boundary;
+
+          // 5) Sample exact original Photo 1 (Top) & Photo 2 (Reveal)
+          vec3 colTop = samplePhoto(u_texTop, uv, u_aspectTop, screenAspect, liquidDisp * 0.65);
+
+          vec3 revR = samplePhoto(u_texReveal, uv, u_aspectReveal, screenAspect, -liquidDisp * 0.75 + chromaShift);
+          vec3 revG = samplePhoto(u_texReveal, uv, u_aspectReveal, screenAspect, -liquidDisp * 0.75);
+          vec3 revB = samplePhoto(u_texReveal, uv, u_aspectReveal, screenAspect, -liquidDisp * 0.75 - chromaShift);
+          vec3 colReveal = vec3(revR.r, revG.g, revB.b);
+
+          vec3 finalCol = mix(colTop, colReveal, revealFactor);
+
+          // 6) Delicate glossy glass specular highlight strictly along the wave crest
+          vec3 N = normalize(vec3(totalGrad * 3.2, 1.0));
+          vec3 L = normalize(vec3(-0.45, -0.55, 0.85));
+          vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+          float spec = pow(max(dot(N, H), 0.0), 36.0) * boundary * 0.55 * u_refract;
+          finalCol += vec3(spec);
+
+          gl_FragColor = vec4(clamp(finalCol, 0.0, 1.0), 1.0);
+        }
+      `;
+
+      // =======================================================================
+      // 4. WEBGL1 INITIALIZATION
+      // =======================================================================
+      const glCanvas = document.getElementById('glCanvas');
+      const gl = glCanvas.getContext('webgl', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        powerPreference: 'high-performance'
+      }) || glCanvas.getContext('experimental-webgl');
+
+      if (!gl) {
+        document.getElementById('webglError').style.display = 'flex';
+        return;
+      }
+
+      function compileShader(type, src) {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+          console.error('Shader error:', gl.getShaderInfoLog(sh));
+          gl.deleteShader(sh);
+          return null;
+        }
+        return sh;
+      }
+
+      const vSh = compileShader(gl.VERTEX_SHADER, VERT_SRC);
+      const fSh = compileShader(gl.FRAGMENT_SHADER, FRAG_SRC);
+      if (!vSh || !fSh) {
+        document.getElementById('webglError').style.display = 'flex';
+        return;
+      }
+
+      const program = gl.createProgram();
+      gl.attachShader(program, vSh);
+      gl.attachShader(program, fSh);
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        console.error('Program link error:', gl.getProgramInfoLog(program));
+        return;
+      }
+      gl.useProgram(program);
+
+      const quadBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]), gl.STATIC_DRAW);
+
+      const posLoc = gl.getAttribLocation(program, 'a_pos');
+      gl.enableVertexAttribArray(posLoc);
+      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+      const uLoc = {
+        res: gl.getUniformLocation(program, 'u_res'),
+        time: gl.getUniformLocation(program, 'u_time'),
+        texTop: gl.getUniformLocation(program, 'u_texTop'),
+        texReveal: gl.getUniformLocation(program, 'u_texReveal'),
+        maskTex: gl.getUniformLocation(program, 'u_maskTex'),
+        aspectTop: gl.getUniformLocation(program, 'u_aspectTop'),
+        aspectReveal: gl.getUniformLocation(program, 'u_aspectReveal'),
+        framing: gl.getUniformLocation(program, 'u_framing'),
+        focusY: gl.getUniformLocation(program, 'u_focusY'),
+        refract: gl.getUniformLocation(program, 'u_refract'),
+        ripples: gl.getUniformLocation(program, 'u_ripples')
+      };
+
+      function createTexture() {
+        const tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        // Initialize with a 1x1 dark pixel so WebGL never warns about incomplete textures
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([7, 7, 9, 255]));
+        return tex;
+      }
+
+      const texTop = createTexture();
+      const texReveal = createTexture();
+      const texMask = createTexture();
+
+      function uploadImageToTexture(tex, img) {
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+      }
+
+      // =======================================================================
+      // 5. OFFSCREEN FLUID TRAIL MASK CANVAS
+      // =======================================================================
+      const maskCanvas = document.createElement('canvas');
+      maskCanvas.width = MASK_W;
+      maskCanvas.height = MASK_H;
+      const maskCtx = maskCanvas.getContext('2d');
+      maskCtx.fillStyle = '#000000';
+      maskCtx.fillRect(0, 0, MASK_W, MASK_H);
+
+      function paintBrush(nx, ny, speed) {
+        const mx = nx * MASK_W;
+        const my = ny * MASK_H;
+        const radius = (22 + Math.min(18, speed * 14)) * state.waveSize;
+
+        const grad = maskCtx.createRadialGradient(mx, my, radius * 0.1, mx, my, radius);
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0.9)');
+        grad.addColorStop(0.55, 'rgba(255, 255, 255, 0.4)');
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+
+        maskCtx.globalCompositeOperation = 'lighter';
+        maskCtx.fillStyle = grad;
+        maskCtx.beginPath();
+        maskCtx.arc(mx, my, radius, 0, Math.PI * 2);
+        maskCtx.fill();
+        maskCtx.globalCompositeOperation = 'source-over';
+      }
+
+      function paintSegment(x0, y0, x1, y1, speed) {
+        const dist = Math.hypot((x1 - x0) * MASK_W, (y1 - y0) * MASK_H);
+        const steps = Math.max(1, Math.min(16, Math.ceil(dist / 5)));
+        for (let i = 1; i <= steps; i++) {
+          const t = i / steps;
+          paintBrush(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, speed);
+        }
+      }
+
+      // =======================================================================
+      // 6. POINTER INTERACTION & 6 SIMULTANEOUS SHOCKWAVES
+      // =======================================================================
+      const pointer = { prevNx: 0.5, prevNy: 0.5, active: false };
+      const ripplesData = new Float32Array(MAX_RIPPLES * 4);
+      let nextRippleIdx = 0;
+
+      function spawnShockwave(clientX, clientY) {
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        const base = nextRippleIdx * 4;
+        ripplesData[base] = (clientX - 0.5 * w) / h;
+        ripplesData[base + 1] = (clientY - 0.5 * h) / h;
+        ripplesData[base + 2] = 0.01;
+        ripplesData[base + 3] = 1.0;
+        nextRippleIdx = (nextRippleIdx + 1) % MAX_RIPPLES;
+      }
+
+      function handlePointer(clientX, clientY, isStart) {
+        if (!state.launched) return;
+        const nx = clientX / Math.max(1, window.innerWidth);
+        const ny = clientY / Math.max(1, window.innerHeight);
+
+        if (isStart || !pointer.active) {
+          pointer.prevNx = nx;
+          pointer.prevNy = ny;
+          pointer.active = true;
+          paintBrush(nx, ny, 0.6);
+        } else {
+          const speed = Math.hypot(nx - pointer.prevNx, ny - pointer.prevNy) * 28;
+          paintSegment(pointer.prevNx, pointer.prevNy, nx, ny, speed);
+          pointer.prevNx = nx;
+          pointer.prevNy = ny;
+        }
+        resetUiIdleTimer();
+      }
+
+      glCanvas.addEventListener('mousemove', (e) => handlePointer(e.clientX, e.clientY, false));
+      glCanvas.addEventListener('mousedown', (e) => {
+        handlePointer(e.clientX, e.clientY, true);
+        spawnShockwave(e.clientX, e.clientY);
+      });
+      glCanvas.addEventListener('mouseleave', () => { pointer.active = false; });
+
+      glCanvas.addEventListener('touchstart', (e) => {
+        if (e.touches.length > 0) {
+          const t = e.touches[0];
+          handlePointer(t.clientX, t.clientY, true);
+          spawnShockwave(t.clientX, t.clientY);
+        }
+      }, { passive: true });
+
+      glCanvas.addEventListener('touchmove', (e) => {
+        if (e.touches.length > 0) {
+          const t = e.touches[0];
+          handlePointer(t.clientX, t.clientY, false);
+        }
+      }, { passive: true });
+
+      glCanvas.addEventListener('touchend', () => { pointer.active = false; });
+
+      // =======================================================================
+      // 7. SETUP OVERLAY & PHOTO LOADING PIPELINE
+      // =======================================================================
+      const setupOverlay = document.getElementById('setupOverlay');
+      const closeSetupBtn = document.getElementById('closeSetupBtn');
+      const launchBtn = document.getElementById('launchBtn');
+      const cardTop = document.getElementById('cardTop');
+      const cardReveal = document.getElementById('cardReveal');
+      const thumbTop = document.getElementById('thumbTop');
+      const thumbReveal = document.getElementById('thumbReveal');
+      const inputTop = document.getElementById('inputTop');
+      const inputReveal = document.getElementById('inputReveal');
+
+      function updateSetupUI(autoLaunchIfReady) {
+        const ready = state.hasTop && state.hasReveal;
+        launchBtn.disabled = !ready;
+        closeSetupBtn.style.display = (ready && state.launched) ? 'inline-flex' : 'none';
+
+        if (ready && autoLaunchIfReady) {
+          launchWallpaper();
+        }
+      }
+
+      function launchWallpaper() {
+        if (!state.hasTop || !state.hasReveal) return;
+        state.launched = true;
+        setupOverlay.classList.remove('active');
+        resetUiIdleTimer();
+      }
+
+      function openSetupOverlay() {
+        setPanelOpen(false);
+        closeSetupBtn.style.display = state.launched ? 'inline-flex' : 'none';
+        setupOverlay.classList.add('active');
+      }
+
+      function applyBlobToSlot(blob, slot, saveToDb, autoLaunch) {
+        return new Promise((resolve) => {
+          const url = URL.createObjectURL(blob);
+          const img = new Image();
+          img.onload = async () => {
+            const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+            if (slot === 'top') {
+              imgAspects.top = aspect;
+              uploadImageToTexture(texTop, img);
+              state.hasTop = true;
+              if (thumbUrls.top) URL.revokeObjectURL(thumbUrls.top);
+              thumbUrls.top = url;
+              thumbTop.src = url;
+              cardTop.classList.add('has-image');
+            } else {
+              imgAspects.reveal = aspect;
+              uploadImageToTexture(texReveal, img);
+              state.hasReveal = true;
+              if (thumbUrls.reveal) URL.revokeObjectURL(thumbUrls.reveal);
+              thumbUrls.reveal = url;
+              thumbReveal.src = url;
+              cardReveal.classList.add('has-image');
+            }
+            if (saveToDb) {
+              await savePhotoBlob(slot, blob);
+            }
+            updateSetupUI(autoLaunch);
+            resolve(true);
+          };
+          img.onerror = () => {
+            URL.revokeObjectURL(url);
+            resolve(false);
+          };
+          img.src = url;
+        });
+      }
+
+      function bindDropCard(cardEl, inputEl, slot) {
+        cardEl.addEventListener('click', () => inputEl.click());
+        cardEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            inputEl.click();
+          }
+        });
+
+        inputEl.addEventListener('change', (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (file && file.type.startsWith('image/')) {
+            applyBlobToSlot(file, slot, true, !state.launched);
+          }
+          e.target.value = '';
+        });
+
+        cardEl.addEventListener('dragover', (e) => {
+          e.preventDefault();
+          cardEl.classList.add('dragover');
+        });
+        cardEl.addEventListener('dragleave', () => cardEl.classList.remove('dragover'));
+        cardEl.addEventListener('drop', (e) => {
+          e.preventDefault();
+          cardEl.classList.remove('dragover');
+          const file = Array.from(e.dataTransfer.files || []).find((f) => f.type.startsWith('image/'));
+          if (file) {
+            applyBlobToSlot(file, slot, true, !state.launched);
+          }
+        });
+      }
+
+      bindDropCard(cardTop, inputTop, 'top');
+      bindDropCard(cardReveal, inputReveal, 'reveal');
+
+      launchBtn.addEventListener('click', launchWallpaper);
+      closeSetupBtn.addEventListener('click', () => setupOverlay.classList.remove('active'));
+
+      // =======================================================================
+      // 8. MINIMAL CONTROLS & KEYBOARD SHORTCUTS
+      // =======================================================================
+      const uiContainer = document.getElementById('uiContainer');
+      const settingsPanel = document.getElementById('settingsPanel');
+      const togglePanelBtn = document.getElementById('togglePanelBtn');
+      const closePanelBtn = document.getElementById('closePanelBtn');
+      const hideUiBtn = document.getElementById('hideUiBtn');
+      const restoreZone = document.getElementById('restoreZone');
+      const toast = document.getElementById('toast');
+
+      const focusRow = document.getElementById('focusRow');
+      const focusSlider = document.getElementById('focusSlider');
+      const focusVal = document.getElementById('focusVal');
+      const waveSizeSlider = document.getElementById('waveSizeSlider');
+      const waveSizeVal = document.getElementById('waveSizeVal');
+      const healSpeedSlider = document.getElementById('healSpeedSlider');
+      const healSpeedVal = document.getElementById('healSpeedVal');
+      const refractSlider = document.getElementById('refractSlider');
+      const refractVal = document.getElementById('refractVal');
+
+      const changePhotosBtn = document.getElementById('changePhotosBtn');
+      const swapBtn = document.getElementById('swapBtn');
+      const panelFsBtn = document.getElementById('panelFsBtn');
+
+      let idleTimer = null;
+      let toastTimer = null;
+
+      function showToast(msg) {
+        toast.textContent = msg;
+        toast.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+      }
+
+      function resetUiIdleTimer() {
+        if (state.uiHidden || !state.launched) return;
+        uiContainer.style.opacity = '1';
+        clearTimeout(idleTimer);
+        if (!state.panelOpen) {
+          idleTimer = setTimeout(() => {
+            if (!state.panelOpen && !state.uiHidden) {
+              uiContainer.style.opacity = '0.18';
+            }
+          }, 3000);
+        }
+      }
+
+      uiContainer.addEventListener('mouseenter', () => {
+        clearTimeout(idleTimer);
+        uiContainer.style.opacity = '1';
+      });
+      uiContainer.addEventListener('mouseleave', resetUiIdleTimer);
+
+      function setPanelOpen(open) {
+        state.panelOpen = open;
+        if (open) {
+          settingsPanel.classList.add('visible');
+          requestAnimationFrame(() => settingsPanel.classList.add('open'));
+          clearTimeout(idleTimer);
+          uiContainer.style.opacity = '1';
+        } else {
+          settingsPanel.classList.remove('open');
+          setTimeout(() => {
+            if (!state.panelOpen) settingsPanel.classList.remove('visible');
+          }, 220);
+          resetUiIdleTimer();
+        }
+      }
+
+      togglePanelBtn.addEventListener('click', () => setPanelOpen(!state.panelOpen));
+      closePanelBtn.addEventListener('click', () => setPanelOpen(false));
+      changePhotosBtn.addEventListener('click', openSetupOverlay);
+
+      function swapPhotos() {
+        state.swapped = !state.swapped;
+        showToast(state.swapped ? 'Swapped: Reveal Photo on Top' : 'Restored: Top Photo on Top');
+      }
+      swapBtn.addEventListener('click', swapPhotos);
+
+      function setUiHidden(hidden) {
+        state.uiHidden = hidden;
+        if (hidden) {
+          setPanelOpen(false);
+          uiContainer.classList.add('ui-hidden');
+          restoreZone.classList.add('active');
+          showToast('UI Hidden — Press H to restore');
+        } else {
+          uiContainer.classList.remove('ui-hidden');
+          restoreZone.classList.remove('active');
+          resetUiIdleTimer();
+        }
+      }
+      hideUiBtn.addEventListener('click', () => setUiHidden(true));
+      restoreZone.addEventListener('click', () => setUiHidden(false));
+
+      async function toggleFullscreen() {
+        try {
+          if (!document.fullscreenElement) {
+            await document.documentElement.requestFullscreen();
+          } else {
+            await document.exitFullscreen();
+          }
+        } catch (err) {
+          showToast('Fullscreen is restricted in this preview window');
+        }
+      }
+      panelFsBtn.addEventListener('click', toggleFullscreen);
+
+      window.addEventListener('keydown', (e) => {
+        if (setupOverlay.classList.contains('active')) return;
+        if (e.key === 'h' || e.key === 'H') setUiHidden(!state.uiHidden);
+        else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
+        else if (e.key === 's' || e.key === 'S') swapPhotos();
+      });
+
+      // Framing toggle
+      document.querySelectorAll('.seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          state.framing = parseInt(btn.getAttribute('data-framing'), 10);
+          document.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+          focusRow.classList.toggle('hidden', state.framing !== 1);
+        });
+      });
+
+      // Sliders
+      focusSlider.addEventListener('input', (e) => {
+        state.verticalFocus = parseFloat(e.target.value);
+        focusVal.textContent = Math.round(state.verticalFocus * 100) + '%';
+      });
+
+      waveSizeSlider.addEventListener('input', (e) => {
+        state.waveSize = parseFloat(e.target.value);
+        waveSizeVal.textContent = state.waveSize.toFixed(2) + 'x';
+      });
+
+      healSpeedSlider.addEventListener('input', (e) => {
+        state.healSpeed = parseFloat(e.target.value);
+        if (state.healSpeed < 0.02) healSpeedVal.textContent = 'Hold';
+        else if (state.healSpeed < 0.28) healSpeedVal.textContent = 'Slow';
+        else if (state.healSpeed < 0.65) healSpeedVal.textContent = 'Normal';
+        else healSpeedVal.textContent = 'Fast';
+      });
+
+      refractSlider.addEventListener('input', (e) => {
+        state.refraction = parseFloat(e.target.value);
+        refractVal.textContent = state.refraction.toFixed(2) + 'x';
+      });
+
+      // =======================================================================
+      // 9. RESIZE & 60FPS RENDER LOOP
+      // =======================================================================
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
+        const w = Math.floor(window.innerWidth * dpr);
+        const h = Math.floor(window.innerHeight * dpr);
+        if (glCanvas.width !== w || glCanvas.height !== h) {
+          glCanvas.width = w;
+          glCanvas.height = h;
+          gl.viewport(0, 0, w, h);
+        }
+      }
+      window.addEventListener('resize', resize);
+
+      let simTime = 0;
+      let lastTime = performance.now();
+
+      function animate(now) {
+        requestAnimationFrame(animate);
+        const dt = Math.min((now - lastTime) / 1000, 0.05);
+        lastTime = now;
+        simTime += dt;
+
+        // Smoothly heal/fade the fluid trail mask
+        if (state.healSpeed > 0.005) {
+          const fadeAlpha = (0.004 + state.healSpeed * state.healSpeed * 0.065) * (dt * 60);
+          maskCtx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.25, fadeAlpha)})`;
+          maskCtx.fillRect(0, 0, MASK_W, MASK_H);
+        }
+
+        // Upload fluid trail mask texture every frame
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, texMask);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, maskCanvas);
+
+        // Advance expanding circular click/tap shockwaves
+        for (let i = 0; i < MAX_RIPPLES; i++) {
+          const base = i * 4;
+          if (ripplesData[base + 3] > 0.002) {
+            ripplesData[base + 2] += dt * 0.78;
+            ripplesData[base + 3] *= Math.pow(0.968, dt * 60);
+            if (ripplesData[base + 3] < 0.004) ripplesData[base + 3] = 0.0;
+          }
+        }
+
+        const activeTopTex = state.swapped ? texReveal : texTop;
+        const activeRevealTex = state.swapped ? texTop : texReveal;
+        const activeTopAspect = state.swapped ? imgAspects.reveal : imgAspects.top;
+        const activeRevealAspect = state.swapped ? imgAspects.top : imgAspects.reveal;
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, activeTopTex);
+        gl.uniform1i(uLoc.texTop, 0);
+
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, activeRevealTex);
+        gl.uniform1i(uLoc.texReveal, 1);
+
+        gl.uniform1i(uLoc.maskTex, 2);
+        gl.uniform2f(uLoc.res, glCanvas.width, glCanvas.height);
+        gl.uniform1f(uLoc.time, simTime);
+        gl.uniform1f(uLoc.aspectTop, activeTopAspect);
+        gl.uniform1f(uLoc.aspectReveal, activeRevealAspect);
+        gl.uniform1i(uLoc.framing, state.framing);
+        gl.uniform1f(uLoc.focusY, state.verticalFocus);
+        gl.uniform1f(uLoc.refract, state.refraction);
+        gl.uniform4fv(uLoc.ripples, ripplesData);
+
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+      }
+
+      // =======================================================================
+      // 10. BOOTSTRAP ON WINDOW LOAD
+      // =======================================================================
+      window.onload = async function () {
+        resize();
+        lastTime = performance.now();
+        requestAnimationFrame(animate);
+
+        // Restore previously saved exact photos from IndexedDB
+        const [savedTop, savedReveal] = await Promise.all([
+          loadPhotoBlob('top'),
+          loadPhotoBlob('reveal')
+        ]);
+
+        if (savedTop) await applyBlobToSlot(savedTop, 'top', false, false);
+        if (savedReveal) await applyBlobToSlot(savedReveal, 'reveal', false, false);
+
+        if (state.hasTop && state.hasReveal) {
+          launchWallpaper();
+        } else {
+          setupOverlay.classList.add('active');
+        }
+      };
+    })();
+  </script>
+</body>
+</html>
